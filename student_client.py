@@ -77,25 +77,250 @@ def handle_command_line():
 
     return args
 
+def decide_hack_coordinates(opponent_grid_view=None,
 
-def decide_hack_coordinates(opponent_grid_view=None, locally_hacked=None):
-    """Week 1 strategy: choose a random cell that has never been hacked.
+                            locally_hacked=None,
 
-    The server's grid uses '.' for unknown, '~' for Block, '*' for Breach.
-    locally_hacked protects against delays before the grid refreshes.
+                            known_breaches=None):
+
     """
-    locally_hacked = locally_hacked or set()
+
+    Weighted Hunt-and-Target Strategy.
+
+    1. Evaluate possible building locations.
+
+    2. Prioritize high-value buildings.
+
+    3. Use previous breaches to find neighboring building cells.
+
+    4. Avoid blocked and previously hacked coordinates.
+
+    5. Reevaluate after every turn.
+
+    """
+
+    if locally_hacked is None:
+
+        locally_hacked = set()
+
+    if known_breaches is None:
+
+        known_breaches = {}
+
+    if opponent_grid_view is None:
+
+        opponent_grid_view = [
+
+            ['.' for _ in range(GRID_SIZE)]
+
+            for _ in range(GRID_SIZE)
+
+        ]
+
+    # Monetary value of each building cell
+
+    VALUES = {
+
+        "hq": 100000,
+
+        "warehouse": 80000,
+
+        "store": 25000
+
+    }
+
+    # Building sizes and counts
+
+    BUILDINGS = {
+
+        "hq": (5, 1),
+
+        "warehouse": (3, 2),
+
+        "store": (2, 3)
+
+    }
+
+    # Store scores for possible next attacks
+
+    scores = {}
+
+    # Identify every cell we have not attacked
+
     available = []
+
     for row in range(GRID_SIZE):
+
         for col in range(GRID_SIZE):
-            coord = f"{chr(ord('A') + row)}{col + 1}"
+
+            coord = f"{chr(65 + row)}{col + 1}"
+
             if coord in locally_hacked:
+
                 continue
-            if opponent_grid_view is not None:
-                if opponent_grid_view[row][col] != '.':
-                    continue
+
+            if opponent_grid_view[row][col] != '.':
+
+                continue
+
             available.append(coord)
-    return random.choice(available) if available else None
+
+            scores[coord] = 0
+
+    if not available:
+
+        return None
+
+    # Evaluate possible placements for each building type
+
+    for asset_type, (size, count) in BUILDINGS.items():
+
+        value = VALUES[asset_type]
+
+        # If all cells of this building type have been found,
+
+        # we do not need to search for more.
+
+        discovered = sum(
+
+            1 for t in known_breaches.values()
+
+            if t == asset_type
+
+        )
+
+        if discovered >= size * count:
+
+            continue
+
+        # Examine every possible starting location
+
+        for row in range(GRID_SIZE):
+
+            for col in range(GRID_SIZE):
+
+                # Try horizontal and vertical placements
+
+                for horizontal in [True, False]:
+
+                    cells = []
+
+                    for i in range(size):
+
+                        r = row
+
+                        c = col
+
+                        if horizontal:
+
+                            c += i
+
+                        else:
+
+                            r += i
+
+                        if r >= GRID_SIZE or c >= GRID_SIZE:
+
+                            cells = []
+
+                            break
+
+                        cells.append((r, c))
+
+                    if not cells:
+
+                        continue
+
+                    # Check whether this placement is possible
+
+                    possible = True
+
+                    matching_hits = 0
+
+                    for r, c in cells:
+
+                        coord = f"{chr(65 + r)}{c + 1}"
+
+                        cell = opponent_grid_view[r][c]
+
+                        # A previous Block rules out this placement
+
+                        if cell == '~':
+
+                            possible = False
+
+                            break
+
+                        # A known hit on a DIFFERENT building
+
+                        # type also rules out this placement
+
+                        if coord in known_breaches:
+
+                            if known_breaches[coord] != asset_type:
+
+                                possible = False
+
+                                break
+
+                            matching_hits += 1
+
+                    if not possible:
+
+                        continue
+
+                    # Give extra weight to possible placements
+
+                    # connected to buildings we already found.
+
+                    multiplier = 1 + (12 * matching_hits)
+
+                    # Add points to unexplored cells
+
+                    for r, c in cells:
+
+                        coord = f"{chr(65 + r)}{c + 1}"
+
+                        if coord not in scores:
+
+                            continue
+
+                        scores[coord] += (
+
+                            value * count * multiplier
+
+                        )
+
+    # Slight preference for checkerboard cells.
+
+    # Every building is at least two cells long.
+
+    for coord in available:
+
+        row = ord(coord[0]) - 65
+
+        col = int(coord[1:]) - 1
+
+        if (row + col) % 2 == 0:
+
+            scores[coord] *= 1.3
+
+    # Find the highest score
+
+    best_score = max(scores.values())
+
+    # Randomize ties so games are less predictable
+
+    best_cells = [
+
+        coord for coord, score in scores.items()
+
+        if score == best_score
+
+    ]
+
+    return random.choice(best_cells)
+
 
 def _cells_for(row, col, length, horizontal):
     if horizontal:
@@ -405,6 +630,8 @@ def main():
         ]
         window = sg.Window("The Bean Counterattack | Supply Chain Showdown", layout, finalize=True)
         locally_hacked = set()
+# Track successful hacks and their building types
+        known_breaches = {}
         opponent_attacks = set()
         last_hack_text = "none"
         next_poll = 0.0
@@ -495,7 +722,7 @@ def main():
 
             # --- Our turn: pick a cell and hack ---
             if my_turn and not on_autoplay and turn != last_hacked_turn:
-                coord = decide_hack_coordinates(opponent_grid, locally_hacked)
+                coord = decide_hack_coordinates(opponent_grid, locally_hacked,known_breaches)
                 if coord is None:
                     print("No unhacked cells left.")
                     continue
@@ -504,6 +731,11 @@ def main():
                     locally_hacked.add(coord)
                     last_hacked_turn = turn      # don't hack again this turn
                     hack_failures = 0
+                    # Record which building type we breached
+                    if result.get("result") == "breach":
+                        asset_type = result.get("asset_type")
+                        if asset_type in ("hq", "warehouse", "store"):
+                            known_breaches[coord] = asset_type
                     last_hack_text = (f"{coord}: {result.get('result', '?')} "
                                       f"(${result.get('damage_inflicted', 0):,})")
                     window['-LAST-HACK-'].update(f"Last hack: {last_hack_text}")
