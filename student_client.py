@@ -56,7 +56,7 @@ def handle_command_line():
     place_assets_parser = subparsers.add_parser("place-assets", help="Place your assets on the grid")
     place_assets_parser.add_argument("--game-id", required=True, help="The ID of the game to interact with")
     place_assets_parser.add_argument("--placements-file",
-                                     help="Path to a JSON file containing asset placement data. If not provided, your logic decides.")
+                                     help="Path to a JSON file containing asset placement data. If not provided, your logic s.")
 
     # Subcommand for 'hack'
     hack_parser = subparsers.add_parser("hack", help="Perform a hack on an opponent's cell")
@@ -76,12 +76,63 @@ def handle_command_line():
         parser.error(f"--team-id is required for the '{args.action}' action.")
 
     return args
+    def find_line_target(opponent_grid_view, known_breaches, locally_hacked):
+    """
+    If two adjacent cells have been breached and belong
+    to the same asset type, continue attacking that line.
+    """
+
+    if opponent_grid_view is None:
+        return None
+
+    for coord, asset_type in known_breaches.items():
+
+        row = ord(coord[0]) - 65
+        col = int(coord[1:]) - 1
+
+        # Check right and down to find adjacent matching hits
+        for dr, dc in [(0, 1), (1, 0)]:
+
+            neighbor_row = row + dr
+            neighbor_col = col + dc
+
+            if not (0 <= neighbor_row < 10 and 0 <= neighbor_col < 10):
+                continue
+
+            neighbor = f"{chr(65 + neighbor_row)}{neighbor_col + 1}"
+
+            if known_breaches.get(neighbor) != asset_type:
+                continue
+
+            # Two adjacent hits found! Try extending the line.
+            candidates = [
+                (row - dr, col - dc),
+                (neighbor_row + dr, neighbor_col + dc)
+            ]
+
+            for r, c in candidates:
+
+                if not (0 <= r < 10 and 0 <= c < 10):
+                    continue
+
+                target = f"{chr(65 + r)}{c + 1}"
+
+                if target in locally_hacked:
+                    continue
+
+                if opponent_grid_view[r][c] != '.':
+                    continue
+
+                return target
+
+    return None
 
 def decide_hack_coordinates(opponent_grid_view=None,
 
                             locally_hacked=None,
 
                             known_breaches=None):
+                                     
 
     """
 
@@ -106,6 +157,15 @@ def decide_hack_coordinates(opponent_grid_view=None,
     if known_breaches is None:
 
         known_breaches = {}
+        # First priority: extend any two adjacent matching Breaches
+        line_target = find_line_target(
+        opponent_grid_view,
+        known_breaches,
+        locally_hacked
+            )
+
+if line_target is not None:
+    return line_target
 
     if opponent_grid_view is None:
 
