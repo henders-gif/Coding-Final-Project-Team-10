@@ -331,12 +331,18 @@ def _cells_for(row, col, length, horizontal):
 def _to_coord(row, col):
     return f"{chr(ord('A') + row)}{col + 1}"
 
+def _chebyshev(a, b):
+    """Distance between two (row, col) cells, counting diagonals as 1 step."""
+    return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
 
-def _random_layout(keep_gap):
-    """Try to randomly place all buildings. Returns a dict, or None if it got stuck.
-    keep_gap=True also stops buildings from touching, so hitting one
-    doesn't give the opponent clues about its neighbors."""
-    occupied = set()
+
+def _random_layout(min_dist):
+    """Try to randomly place all buildings so that every cell of one building
+    is at least `min_dist` cells away from every cell of any other building.
+    (min_dist=1 means touching is allowed; 2 means at least 1 empty cell
+    between buildings; 3 means at least 2 empty cells, and so on.)
+    Returns a dict, or None if it got stuck."""
+    placed = []  # list of cell-lists, one per building already placed
     layout = {asset_type: [] for asset_type in CLIENT_ASSET_CONFIG}
     for asset_type, cfg in CLIENT_ASSET_CONFIG.items():  # largest first
         size = cfg['size']
@@ -346,18 +352,18 @@ def _random_layout(keep_gap):
                 row = random.randrange(GRID_SIZE if horizontal else GRID_SIZE - size + 1)
                 col = random.randrange(GRID_SIZE - size + 1 if horizontal else GRID_SIZE)
                 cells = _cells_for(row, col, size, horizontal)
-                if any(c in occupied for c in cells):
+                if any(_chebyshev(c, other) < min_dist
+                       for building in placed
+                       for other in building
+                       for c in cells):
                     continue
-                if keep_gap and any((r + dr, c + dc) in occupied
-                                    for r, c in cells
-                                    for dr in (-1, 0, 1) for dc in (-1, 0, 1)):
-                    continue
-                occupied.update(cells)
+                placed.append(cells)
                 layout[asset_type].append([_to_coord(r, c) for r, c in cells])
                 break
             else:
                 return None
     return layout
+
 
 
 def validate_placement(assets):
@@ -393,14 +399,15 @@ def validate_placement(assets):
     except Exception:
         return False
 
-
 def decide_asset_placement():
-    """Randomly place 1 HQ, 2 warehouses, 3 stores: valid, non-overlapping,
-    and (when possible) not touching each other."""
-    for attempt in range(2000):
-        layout = _random_layout(keep_gap=attempt < 1500)
-        if layout and validate_placement(layout):
-            return layout
+    """Randomly place 1 HQ, 2 warehouses, 3 stores, spread as far apart as
+    the board allows. Starts by demanding a large spacing between buildings
+    and relaxes it only if no random layout fits."""
+    for min_dist in (4, 3, 2, 1):  # most spread-out first
+        for _attempt in range(300):
+            layout = _random_layout(min_dist)
+            if layout and validate_placement(layout):
+                return layout
     # Safety net: known-valid layout
     return {
         "hq": [["B2", "C2", "D2", "E2", "F2"]],
