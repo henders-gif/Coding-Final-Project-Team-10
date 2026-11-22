@@ -236,6 +236,21 @@ def decide_hack_coordinates(opponent_grid_view=None,
                     possible = True
 
                     matching_hits = 0
+                    # For HQ, all discovered HQ cells must belong
+                    # to the same 5-cell building.
+                    if asset_type == "hq":
+
+                    known_hq_cells = {
+                    (
+                        ord(coord[0]) - 65,
+                        int(coord[1:]) - 1
+                     )
+                    for coord, building_type in known_breaches.items()
+                    if building_type == "hq"
+    }
+
+                    if known_hq_cells and not known_hq_cells.issubset(set(cells)):
+                    continue
 
                     for r, c in cells:
 
@@ -273,23 +288,49 @@ def decide_hack_coordinates(opponent_grid_view=None,
 
                     # connected to buildings we already found.
 
-                    multiplier = 1 + (12 * matching_hits)
+                   if matching_hits == 0:
+
+                    multiplier = 1
+
+                    elif matching_hits == 1:
+
+                    multiplier = 25
+
+                    elif matching_hits == 2:
+
+                    multiplier = 75
+
+                    elif matching_hits == 3:
+
+                    multiplier = 150
+
+                    else:
+
+                    multiplier = 250
 
                     # Add points to unexplored cells
 
                     for r, c in cells:
 
-                        coord = f"{chr(65 + r)}{c + 1}"
+                       coord = f"{chr(65 + r)}{c + 1}"
 
                         if coord not in scores:
 
-                            continue
+                        continue
+
+                        bonus = 1
+
+            # If we already have 2+ hits in a possible placement,
+
+            # strongly prioritize completing that line.
+    
+                        if matching_hits >= 2:
+
+                        bonus = 3
 
                         scores[coord] += (
 
-                            value * count * multiplier
-
-                        )
+                        value * count * multiplier * bonus  )
 
     # Slight preference for checkerboard cells.
 
@@ -301,9 +342,18 @@ def decide_hack_coordinates(opponent_grid_view=None,
 
         col = int(coord[1:]) - 1
 
-        if (row + col) % 2 == 0:
+        # Checkerboard preference is useful when searching,
+# but less important after finding valuable buildings.
 
-            scores[coord] *= 1.3
+    if not known_breaches:
+
+        for coord in available:
+
+        row = ord(coord[0]) - 65
+        col = int(coord[1:]) - 1
+
+            if (row + col) % 2 == 0:
+                scores[coord] *= 1.3
 
     # Find the highest score
 
