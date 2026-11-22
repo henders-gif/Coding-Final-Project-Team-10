@@ -381,18 +381,19 @@ def _cells_for(row, col, length, horizontal):
 def _to_coord(row, col):
     return f"{chr(ord('A') + row)}{col + 1}"
 
+CORNER_CELLS = {(0, 0), (0, GRID_SIZE - 1), (GRID_SIZE - 1, 0), (GRID_SIZE - 1, GRID_SIZE - 1)}
+
+
 def _chebyshev(a, b):
     """Distance between two (row, col) cells, counting diagonals as 1 step."""
     return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
 
 
 def _random_layout(min_dist):
-    """Try to randomly place all buildings so that every cell of one building
-    is at least `min_dist` cells away from every cell of any other building.
-    (min_dist=1 means touching is allowed; 2 means at least 1 empty cell
-    between buildings; 3 means at least 2 empty cells, and so on.)
-    Returns a dict, or None if it got stuck."""
-    placed = []  # list of cell-lists, one per building already placed
+    """Randomly place all buildings so every cell of one building is at least
+    `min_dist` cells from every cell of any other building. Returns a dict,
+    or None if it got stuck or if all four corners ended up covered."""
+    placed = []
     layout = {asset_type: [] for asset_type in CLIENT_ASSET_CONFIG}
     for asset_type, cfg in CLIENT_ASSET_CONFIG.items():  # largest first
         size = cfg['size']
@@ -412,8 +413,10 @@ def _random_layout(min_dist):
                 break
             else:
                 return None
+    occupied = {c for building in placed for c in building}
+    if CORNER_CELLS <= occupied:  # all four corners covered, so reject
+        return None
     return layout
-
 
 
 def validate_placement(assets):
@@ -451,8 +454,7 @@ def validate_placement(assets):
 
 def decide_asset_placement():
     """Randomly place 1 HQ, 2 warehouses, 3 stores, spread as far apart as
-    the board allows. Starts by demanding a large spacing between buildings
-    and relaxes it only if no random layout fits."""
+    the board allows, never covering all four corners."""
     for min_dist in (4, 3, 2, 1):  # most spread-out first
         for _attempt in range(300):
             layout = _random_layout(min_dist)
