@@ -76,7 +76,7 @@ def handle_command_line():
         parser.error(f"--team-id is required for the '{args.action}' action.")
 
     return args
-    def find_line_target(opponent_grid_view, known_breaches, locally_hacked):
+def find_line_target(opponent_grid_view, known_breaches, locally_hacked):
     """
     If two adjacent cells have been breached and belong
     to the same asset type, continue attacking that line.
@@ -136,14 +136,18 @@ def decide_hack_coordinates(opponent_grid_view=None,
     """
     if locally_hacked is None:
         locally_hacked = set()
-    if known_breaches is None:
-        known_breaches = {}
-        # First priority: extend any two adjacent matching Breaches
-        line_target = find_line_target(
-        opponent_grid_view,
-        known_breaches,
-        locally_hacked
-            )
+  if known_breaches is None:
+    known_breaches = {}
+if opponent_grid_view is None:
+    opponent_grid_view = [
+        ['.' for _ in range(GRID_SIZE)]
+        for _ in range(GRID_SIZE)
+    ]
+line_target = find_line_target(
+    opponent_grid_view,
+    known_breaches,
+    locally_hacked
+)
 if line_target is not None:
     return line_target
     if opponent_grid_view is None:
@@ -214,17 +218,17 @@ if line_target is not None:
                     matching_hits = 0
                     # For HQ, all discovered HQ cells must belong
                     # to the same 5-cell building.
-                    if asset_type == "hq":
+                      if asset_type == "hq":
                         known_hq_cells = {
-                    (
-                        ord(coord[0]) - 65,
-                        int(coord[1:]) - 1
-                     )
-                    for coord, building_type in known_breaches.items()
-                    if building_type == "hq"
-    }
-                    if known_hq_cells and not known_hq_cells.issubset(set(cells)):
-                    continue
+                            (
+                                ord(coord[0]) - 65,
+                                int(coord[1:]) - 1
+                            )
+                            for coord, building_type in known_breaches.items()
+                            if building_type == "hq"
+                        }
+                        if known_hq_cells and not known_hq_cells.issubset(set(cells)):
+                            continue
                     for r, c in cells:
                         coord = f"{chr(65 + r)}{c + 1}"
                         cell = opponent_grid_view[r][c]
@@ -243,13 +247,13 @@ if line_target is not None:
                         continue
                     # Give extra weight to possible placements
                     # connected to buildings we already found.
-                   if matching_hits == 0:
+                if matching_hits == 0:
                     multiplier = 1
-                    elif matching_hits == 1:
+                elif matching_hits == 1:
                     multiplier = 25
-                    elif matching_hits == 2:
+                elif matching_hits == 2:
                     multiplier = 75
-                    elif matching_hits == 3:
+                 elif matching_hits == 3:
                     multiplier = 150
                     else:
                     multiplier = 250
@@ -257,25 +261,18 @@ if line_target is not None:
                     for r, c in cells:
                        coord = f"{chr(65 + r)}{c + 1}"
                         if coord not in scores:
-                        continue
+                            continue
                         bonus = 1
-            # If we already have 2+ hits in a possible placement,
-            # strongly prioritize completing that line.
                         if matching_hits >= 2:
-                        bonus = 3
+                            bonus = 3
                         scores[coord] += (
-                        value * count * multiplier * bonus  )
+                            value * count * multiplier * bonus
+                        )
     # Slight preference for checkerboard cells.
-    # Every building is at least two cells long.
-    for coord in available:
-        row = ord(coord[0]) - 65
-        col = int(coord[1:]) - 1
-        # Checkerboard preference is useful when searching,
-# but less important after finding valuable buildings.
     if not known_breaches:
         for coord in available:
-        row = ord(coord[0]) - 65
-        col = int(coord[1:]) - 1
+            row = ord(coord[0]) - 65
+            col = int(coord[1:]) - 1
             if (row + col) % 2 == 0:
                 scores[coord] *= 1.3
     # Find the highest score
