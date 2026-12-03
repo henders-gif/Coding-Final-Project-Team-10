@@ -581,29 +581,17 @@ def main():
             return
 
         # Simple Week 1 dashboard. Replace / expand this in Week 2.
-        layout = [
-            [sg.Text("THE BEAN COUNTERATTACK", font=("Arial", 18, "bold"))],
-            [sg.Text(f"Team: {args.team_id}   |   Game: {game_id}")],
-            [sg.Text("Game status: Waiting", key="-STATE-", size=(55, 1))],
-            [sg.Text("Damage: $0 / $750,000", key="-DAMAGE-", size=(55, 1))],
-            [sg.ProgressBar(750000, orientation="h", size=(40, 12), key="-PROGRESS-")],
-            [sg.Text("Turns: 0   Penalties: $0   Goofs: 0", key="-STATS-")],
-            [
-                sg.Column([[sg.Text("Our Assets (H / W / S)")],
-                           [sg.Multiline(display_grid(None), size=(40, 14), font=("Courier", 11),
-                                         disabled=True, key="-OWN-")]]),
-                sg.Column([[sg.Text("Opponent Grid (. unknown, ~ block, * breach)")],
-                           [sg.Multiline(display_grid(None), size=(40, 14), font=("Courier", 11),
-                                         disabled=True, key="-OPP-")]])
-            ],
-            [sg.Text("Last hack: none", key="-LAST-HACK-", size=(90, 1))],
-            [sg.Text("Opponent's last move: none", key="-OPP-MOVE-", size=(90, 1))],
-            [sg.Button("Exit Game", key="-EXIT-")]
-        ]
-        window = sg.Window("The Bean Counterattack | Supply Chain Showdown", layout, finalize=True)
+        # Create the Coffee House dashboard
+
+window = make_dashboard(args.team_id, args.opponent_id, game_id)
+
+# Display our initial building placements
+
+paint_my_grid(window, assets, set())
         locally_hacked = set()
 # Track successful hacks and their building types
         known_breaches = {}
+        my_hacks = []
         opponent_attacks = set()
         last_hack_text = "none"
         next_poll = 0.0
@@ -631,6 +619,7 @@ def main():
                     f"Connection problem ({status_failures}/{MAX_STATUS_FAILURES}), retrying...")
                 if status_failures >= MAX_STATUS_FAILURES:
                     window['-STATE-'].update("Lost contact with Game Server. Close and restart.")
+                    set_badge(window, "OFFLINE", COLOR["breach"])
                     print("Too many failed status requests; stopping.")
                     finished = True
                 continue
@@ -647,26 +636,55 @@ def main():
             net_damage = max(0, damage - penalties)
             opponent_grid = status.get('opponent_grid_view')
             opponent_move = status.get('last_opponent_move')
+# Remember the opponent's latest attack
 
-            # --- Dashboard updates (Member 3's widgets) ---
-            if state == 'waiting':
-                state_text = "Waiting for opponent to join..."
-            elif on_autoplay:
-                state_text = "AUTOPLAY: server is playing for us"
-            else:
-                state_text = f"Game status: {state} | " + ("Your turn" if my_turn else "Opponent's turn")
-            window['-STATE-'].update(state_text)
-            window['-DAMAGE-'].update(f"Net damage: ${net_damage:,.0f} / $750,000")
-            window['-PROGRESS-'].update(current_count=min(750000, int(net_damage)))
-            window['-STATS-'].update(
-                f"Turns (server): {turn}   Penalties: ${penalties:,.0f}   Goofs: {goofs}/5")
-            window['-OWN-'].update(display_own_grid(assets, opponent_move, opponent_attacks))
-            window['-OPP-'].update(display_grid(opponent_grid))
-            window['-LAST-HACK-'].update(f"Last hack: {last_hack_text}")
-            if opponent_move:
-                window['-OPP-MOVE-'].update(
-                    f"Opponent's last move: {opponent_move.get('coords')} "
-                    f"({opponent_move.get('result')})")
+if opponent_move and opponent_move.get("coords"):
+
+    opponent_attacks.add(opponent_move["coords"])
+
+# --- Coffee House dashboard updates ---
+
+if state == "waiting":
+
+    set_badge(window, "WAITING FOR RIVAL", COLOR["dim"])
+
+    window["-STATE-"].update("Waiting for opponent to join...")
+
+elif on_autoplay:
+
+    set_badge(window, "AUTOPLAY", COLOR["breach"])
+
+    window["-STATE-"].update("AUTOPLAY: server is playing for us")
+
+elif state == "active" and my_turn:
+
+    set_badge(window, "NOW BREWING: YOUR TURN", COLOR["good"])
+
+    window["-STATE-"].update("Game status: active | Your turn")
+
+elif state == "active":
+
+    set_badge(window, "RIVAL'S TURN", COLOR["mocha"])
+
+    window["-STATE-"].update("Game status: active | Opponent's turn")
+
+else:
+
+    window["-STATE-"].update(f"Game status: {state}")
+
+refresh_dashboard(
+
+    window,
+
+    status,
+
+    assets,
+
+    opponent_attacks,
+
+    my_hacks
+
+)
 
             # --- Autoplay ---
             if on_autoplay and not autoplay_announced:
@@ -674,19 +692,37 @@ def main():
                 autoplay_announced = True
 
             # --- Game over ---
-            if state == 'finished':
-                winner = status.get('winner')
-                if winner == 'DRAW':
-                    result_text = "GAME OVER: DRAW"
-                elif winner == args.team_id:
-                    result_text = "GAME OVER: YOU WON!"
-                else:
-                    result_text = f"GAME OVER: {winner} won"
-                window['-STATE-'].update(result_text)
-                print(result_text)
-                print(f"Final net damage: ${net_damage:,.0f} | Penalties: ${penalties:,.0f} | Goofs: {goofs}")
-                finished = True
-                continue
+            # --- Game over ---
+
+if state == "finished":
+
+    winner = status.get("winner")
+
+    if winner == "DRAW":
+
+        result_text = "GAME OVER: DRAW"
+
+        set_badge(window, "LAST CALL: DRAW", COLOR["mocha"])
+
+    elif winner == args.team_id:
+
+        result_text = "GAME OVER: YOU WON!"
+
+        set_badge(window, "WE WON!", COLOR["good"])
+
+    else:
+
+        result_text = f"GAME OVER: {winner} won"
+
+        set_badge(window, "CLOSED: WE LOST", COLOR["breach"])
+
+    window["-STATE-"].update(result_text)
+
+    print(result_text)
+
+    finished = True
+
+    continue
 
             # --- Waiting for opponent: do nothing but keep polling ---
             if state != 'active':
@@ -704,6 +740,33 @@ def main():
                     last_hacked_turn = turn      # don't hack again this turn
                     hack_failures = 0
                     # Record which building type we breached
+                    # Add this attack to our dashboard history
+
+my_hacks.append({
+
+    "turn": turn,
+
+    "coords": coord,
+
+    "result": result.get("result", "?"),
+
+    "asset_type": result.get("asset_type")
+
+})
+
+# Update the order tickets immediately
+
+window["-TICKETS-"].update(order_ticket_lines(my_hacks))
+
+# Show the latest attack
+
+window["-STATE-"].update(
+
+    f"Last hack: {coord}: {result.get('result', '?')} "
+
+    f"(${result.get('damage_inflicted', 0):,})"
+
+)
                     if result.get("result") == "breach":
                         asset_type = result.get("asset_type")
                         if asset_type in ("hq", "warehouse", "store"):
