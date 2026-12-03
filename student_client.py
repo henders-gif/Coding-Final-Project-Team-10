@@ -6,25 +6,18 @@ import random
 import re
 import FreeSimpleGUI as sg
 from dashboard import (
-
     COLOR,
-
     make_dashboard,
-
     paint_my_grid,
-
     refresh_dashboard,
-
     set_badge,
-
-    order_ticket_lines
-
+    order_ticket_lines,
 )
 
 
-# --- Constants  ---
+# --- Constants ---
 GRID_SIZE = 10
-GAME_LOOP_TIMEOUT_MS = 100  # This is in milliseconds
+GAME_LOOP_TIMEOUT_MS = 100
 
 CLIENT_ASSET_CONFIG = {
     'hq': {'size': 5, 'count': 1},
@@ -32,80 +25,54 @@ CLIENT_ASSET_CONFIG = {
     'store': {'size': 2, 'count': 3}
 }
 
-# --- Helper Functions  ---
 
-
+# --- Helper Functions ---
 def handle_api_error(response):
     """A helper to parse and print API errors from JSON or raw text."""
     try:
-        # Try to parse the JSON and get the specific error message
         error_json = response.json()
         error_message = error_json.get("error", response.text)
         print(f"Error: {response.status_code} - {error_message}")
     except:
-        # Fallback for non-JSON responses
         print(f"Error: {response.status_code} - {response.text}")
 
 
 def handle_command_line():
     """A helper to parse command-line arguments and options."""
-
     parser = argparse.ArgumentParser(description="Supply Chain Showdown Client")
-
-    # Add global arguments to the main parser
     parser.add_argument("--team-id", required=False, help="Your unique team identifier")
     parser.add_argument("--opponent-id", required=False, help="Opponent unique team identifier")
     parser.add_argument("--server-url", required=False,
                         help="Base URL of the game server (e.g., http://localhost:8080). Defaults to value in client_config.json if not provided.")
-
     subparsers = parser.add_subparsers(dest="action",
                                        help="Action to perform (for testing purposes). If omitted, client runs in tournament mode.")
-
-    # Subcommand for 'join'
     join_parser = subparsers.add_parser("join", help="Join a game")
     join_parser.add_argument("--game-id", help="The ID of the game to join (optional, server may assign)")
     join_parser.add_argument("--opponent-id",
                              help="Team ID of your opponent (required for 'join' in tournament mode, ignored in dev mode)")
-
-    # Subcommand for 'place-assets'
     place_assets_parser = subparsers.add_parser("place-assets", help="Place your assets on the grid")
     place_assets_parser.add_argument("--game-id", required=True, help="The ID of the game to interact with")
     place_assets_parser.add_argument("--placements-file",
                                      help="Path to a JSON file containing asset placement data. If not provided, your logic s.")
-
-    # Subcommand for 'hack'
     hack_parser = subparsers.add_parser("hack", help="Perform a hack on an opponent's cell")
     hack_parser.add_argument("--game-id", required=True, help="The ID of the game to interact with")
     hack_parser.add_argument("--coords",
                              help="Coordinate string for the 'hack' action (e.g., 'C5'). If not provided, your logic decides.")
-
-    # Subcommand for 'status'
     status_parser = subparsers.add_parser("status", help="Get the current game status")
     status_parser.add_argument("--game-id", required=True, help="The ID of the game to interact with")
-
-    # Parse arguments
     args = parser.parse_args()
-
-    # If an action is specified, team-id is required.
     if args.action and not args.team_id:
         parser.error(f"--team-id is required for the '{args.action}' action.")
-
     return args
-def find_line_target(opponent_grid_view, known_breaches, locally_hacked):
-    """
-    If two adjacent cells have been breached and belong
-    to the same asset type, continue attacking that line.
-    """
 
+
+def find_line_target(opponent_grid_view, known_breaches, locally_hacked):
+    """If two adjacent breached cells have the same asset type, extend that line."""
     if opponent_grid_view is None:
         return None
-
     for coord, asset_type in known_breaches.items():
-
         row = ord(coord[0]) - 65
         col = int(coord[1:]) - 1
-
-        # Check right and down to find adjacent matching hits
         for dr, dc in [(0, 1), (1, 0)]:
             neighbor_row = row + dr
             neighbor_col = col + dc
@@ -114,7 +81,6 @@ def find_line_target(opponent_grid_view, known_breaches, locally_hacked):
             neighbor = f"{chr(65 + neighbor_row)}{neighbor_col + 1}"
             if known_breaches.get(neighbor) != asset_type:
                 continue
-            # Two adjacent hits found! Try extending the line.
             candidates = [
                 (row - dr, col - dc),
                 (neighbor_row + dr, neighbor_col + dc)
@@ -130,19 +96,11 @@ def find_line_target(opponent_grid_view, known_breaches, locally_hacked):
                 return target
     return None
 
+
 def decide_hack_coordinates(opponent_grid_view=None,
                             locally_hacked=None,
                             known_breaches=None):
-    """
-    Weighted Hunt-and-Target Strategy.
-
-    1. Prioritize extending two adjacent hits of the same building type.
-    2. Evaluate possible building locations.
-    3. Prioritize high-value buildings.
-    4. Use previous breaches to find neighboring building cells.
-    5. Avoid blocked and previously hacked coordinates.
-    6. Reevaluate after every turn.
-    """
+    """Weighted Hunt-and-Target strategy with line extension first."""
     if locally_hacked is None:
         locally_hacked = set()
     if known_breaches is None:
@@ -152,30 +110,16 @@ def decide_hack_coordinates(opponent_grid_view=None,
             ['.' for _ in range(GRID_SIZE)]
             for _ in range(GRID_SIZE)
         ]
-    # FIRST PRIORITY: Extend a line of two adjacent matching hits.
     line_target = find_line_target(
-        opponent_grid_view,
-        known_breaches,
-        locally_hacked
+        opponent_grid_view, known_breaches, locally_hacked
     )
     if line_target is not None:
         return line_target
-    # Monetary value of each building cell
-    VALUES = {
-        "hq": 100000,
-        "warehouse": 80000,
-        "store": 25000
-    }
-    # Building sizes and counts
-    BUILDINGS = {
-        "hq": (5, 1),
-        "warehouse": (3, 2),
-        "store": (2, 3)
-    }
-    # Store scores for possible next attacks
+
+    VALUES = {"hq": 100000, "warehouse": 80000, "store": 25000}
+    BUILDINGS = {"hq": (5, 1), "warehouse": (3, 2), "store": (2, 3)}
     scores = {}
     available = []
-    # Identify every cell we have not attacked
     for row in range(GRID_SIZE):
         for col in range(GRID_SIZE):
             coord = f"{chr(65 + row)}{col + 1}"
@@ -187,21 +131,14 @@ def decide_hack_coordinates(opponent_grid_view=None,
             scores[coord] = 0
     if not available:
         return None
-    # Evaluate possible placements for each building type
+
     for asset_type, (size, count) in BUILDINGS.items():
         value = VALUES[asset_type]
-        # Count already discovered cells of this building type
-        discovered = sum(
-            1 for t in known_breaches.values()
-            if t == asset_type
-        )
-        # Stop searching for a building type once all its cells are found
+        discovered = sum(1 for t in known_breaches.values() if t == asset_type)
         if discovered >= size * count:
             continue
-        # Examine every possible starting location
         for row in range(GRID_SIZE):
             for col in range(GRID_SIZE):
-                # Try horizontal and vertical placements
                 for horizontal in [True, False]:
                     cells = []
                     for i in range(size):
@@ -217,32 +154,22 @@ def decide_hack_coordinates(opponent_grid_view=None,
                         cells.append((r, c))
                     if not cells:
                         continue
-                    # Check whether this placement is possible
                     possible = True
                     matching_hits = 0
-                    # All known HQ hits must belong to the same HQ
                     if asset_type == "hq":
                         known_hq_cells = {
-                            (
-                                ord(coord[0]) - 65,
-                                int(coord[1:]) - 1
-                            )
+                            (ord(coord[0]) - 65, int(coord[1:]) - 1)
                             for coord, building_type in known_breaches.items()
                             if building_type == "hq"
                         }
-
                         if known_hq_cells and not known_hq_cells.issubset(set(cells)):
                             continue
-                    # Check the cells in this possible placement
                     for r, c in cells:
                         coord = f"{chr(65 + r)}{c + 1}"
                         cell = opponent_grid_view[r][c]
-                        # A previous Block rules out this placement
                         if cell == '~':
                             possible = False
                             break
-                        # A known hit on a different building type
-                        # also rules out this placement
                         if coord in known_breaches:
                             if known_breaches[coord] != asset_type:
                                 possible = False
@@ -250,8 +177,6 @@ def decide_hack_coordinates(opponent_grid_view=None,
                             matching_hits += 1
                     if not possible:
                         continue
-                    # Give extra weight to possible placements
-                    # connected to buildings we already found
                     if matching_hits == 0:
                         multiplier = 1
                     elif matching_hits == 1:
@@ -262,53 +187,49 @@ def decide_hack_coordinates(opponent_grid_view=None,
                         multiplier = 150
                     else:
                         multiplier = 250
-                    # Add points to unexplored cells
                     for r, c in cells:
                         coord = f"{chr(65 + r)}{c + 1}"
                         if coord not in scores:
                             continue
                         bonus = 1
-                        # Prioritize completing a line with 2+ hits
                         if matching_hits >= 2:
                             bonus = 3
-                        scores[coord] += (
-                            value * count * multiplier * bonus
-                        )
-    # Apply checkerboard preference only while hunting
+                        scores[coord] += value * count * multiplier * bonus
     if not known_breaches:
         for coord in available:
             row = ord(coord[0]) - 65
             col = int(coord[1:]) - 1
             if (row + col) % 2 == 0:
                 scores[coord] *= 1.3
-    # Find the highest-scoring coordinate
     best_score = max(scores.values())
-    # Randomize ties so games are less predictable
-    best_cells = [
-        coord for coord, score in scores.items()
-        if score == best_score
-    ]
+    best_cells = [coord for coord, score in scores.items() if score == best_score]
     return random.choice(best_cells)
+
+
 def _cells_for(row, col, length, horizontal):
     if horizontal:
         return [(row, col + i) for i in range(length)]
     return [(row + i, col) for i in range(length)]
 
+
 def _to_coord(row, col):
     return f"{chr(ord('A') + row)}{col + 1}"
-CORNER_CELLS = {(0, 0), (0, GRID_SIZE - 1), (GRID_SIZE - 1, 0), (GRID_SIZE - 1, GRID_SIZE - 1)}
+
+
+CORNER_CELLS = {(0, 0), (0, GRID_SIZE - 1), (GRID_SIZE - 1, 0),
+                (GRID_SIZE - 1, GRID_SIZE - 1)}
+
 
 def _chebyshev(a, b):
     """Distance between two (row, col) cells, counting diagonals as 1 step."""
     return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
 
+
 def _random_layout(min_dist):
-    """Randomly place all buildings so every cell of one building is at least
-    `min_dist` cells from every cell of any other building. Returns a dict,
-    or None if it got stuck or if all four corners ended up covered."""
+    """Randomly place buildings with requested spacing, unless stuck."""
     placed = []
     layout = {asset_type: [] for asset_type in CLIENT_ASSET_CONFIG}
-    for asset_type, cfg in CLIENT_ASSET_CONFIG.items():  # largest first
+    for asset_type, cfg in CLIENT_ASSET_CONFIG.items():
         size = cfg['size']
         for _ in range(cfg['count']):
             for _attempt in range(200):
@@ -327,7 +248,7 @@ def _random_layout(min_dist):
             else:
                 return None
     occupied = {c for building in placed for c in building}
-    if CORNER_CELLS <= occupied:  # all four corners covered, so reject
+    if CORNER_CELLS <= occupied:
         return None
     return layout
 
@@ -358,31 +279,29 @@ def validate_placement(assets):
                 elif len(cols) == 1:
                     line = sorted(rows)
                 else:
-                    return False  # diagonal or scattered
+                    return False
                 if line != list(range(line[0], line[0] + len(line))):
-                    return False  # gaps
+                    return False
         return True
     except Exception:
         return False
 
+
 def decide_asset_placement():
-    """Randomly place 1 HQ, 2 warehouses, 3 stores, spread as far apart as
-    the board allows, never covering all four corners."""
-    for min_dist in (4, 3, 2, 1):  # most spread-out first
+    """Spread out buildings randomly, never occupying all four corners."""
+    for min_dist in (4, 3, 2, 1):
         for _attempt in range(300):
             layout = _random_layout(min_dist)
             if layout and validate_placement(layout):
                 return layout
-    # Safety net: known-valid layout
     return {
         "hq": [["B2", "C2", "D2", "E2", "F2"]],
         "warehouse": [["E8", "E9", "E10"], ["H4", "I4", "J4"]],
         "store": [["G6", "G7"], ["A8", "A9"], ["C4", "D4"]]
     }
 
+
 # --- API Interaction Stubs ---
-
-
 def do_join(server_url, team_id, opponent_id=None):
     """POST /join; return Game ID or None."""
     url = f"{server_url.rstrip('/')}/join"
@@ -490,31 +409,10 @@ def display_own_grid(assets, last_opponent_move, opponent_attacks):
 
 
 # --- Main Execution Logic ---
-
-
 def main():
-
-    # Call helper function to parse command-line arguments
     args = handle_command_line()
-
-    # Students, when you run this program, you will do it in one of two ways:
-    #
-    # During development:
-    #    python student_client.py --team-id TEAMID
-    #
-    # During a tournament:
-    #    python student_client.py --team-id TEAMID --opponent-id OPPONENTID
-    #
-    # Note, however, that there are several other options that can appear on the command line.
-    # Ignore these -- they are for use by the instructor only.
-    #
-    # The code below handles those other options, if they are present.
-    # YOUR code for the game loop goes in the "else" near the bottom of the file.
-
-    # Determine server_url: command-line > config file > error
     server_url = args.server_url
     config_file_name = "client_config.json"
-
     if not server_url:
         try:
             with open(config_file_name, 'r') as f:
@@ -526,12 +424,10 @@ def main():
         except json.JSONDecodeError:
             print(f"Client Error: Invalid JSON in '{config_file_name}'.")
             return
-        
     if not server_url:
         print("Client Error: Server URL not provided via --server-url or found in client_config.json.")
         return
 
-    # Dispatch based on action or default to tournament mode
     if args.action == 'join':
         game_id = do_join(server_url, args.team_id, args.opponent_id)
         if game_id:
@@ -568,9 +464,6 @@ def main():
         if not args.team_id:
             print("A Team ID must be supplied to play the game.")
             return
-
-        # Call join and placement exactly once. Do not run multiple clients for
-        # the same team simultaneously.
         game_id = do_join(server_url, args.team_id, args.opponent_id)
         if not game_id:
             print("Could not start: join failed.")
@@ -580,16 +473,11 @@ def main():
             print("Could not start: asset placement failed.")
             return
 
-        # Simple Week 1 dashboard. Replace / expand this in Week 2.
-        # Create the Coffee House dashboard
+        # Dashboard is implemented exclusively in dashboard.py.
+        window = make_dashboard(args.team_id, args.opponent_id, game_id)
+        paint_my_grid(window, assets, set())
 
-window = make_dashboard(args.team_id, args.opponent_id, game_id)
-
-# Display our initial building placements
-
-paint_my_grid(window, assets, set())
         locally_hacked = set()
-# Track successful hacks and their building types
         known_breaches = {}
         my_hacks = []
         opponent_attacks = set()
@@ -636,153 +524,86 @@ paint_my_grid(window, assets, set())
             net_damage = max(0, damage - penalties)
             opponent_grid = status.get('opponent_grid_view')
             opponent_move = status.get('last_opponent_move')
-# Remember the opponent's latest attack
 
-if opponent_move and opponent_move.get("coords"):
+            if opponent_move and opponent_move.get("coords"):
+                opponent_attacks.add(opponent_move["coords"])
 
-    opponent_attacks.add(opponent_move["coords"])
+            # Status badges and display updates remain in the game loop;
+            # all presentation implementations live in dashboard.py.
+            if state == "waiting":
+                set_badge(window, "WAITING FOR RIVAL", COLOR["dim"])
+                window["-STATE-"].update("Waiting for opponent to join...")
+            elif on_autoplay:
+                set_badge(window, "AUTOPLAY", COLOR["breach"])
+                window["-STATE-"].update("AUTOPLAY: server is playing for us")
+            elif state == "active" and my_turn:
+                set_badge(window, "NOW BREWING: YOUR TURN", COLOR["good"])
+                window["-STATE-"].update("Game status: active | Your turn")
+            elif state == "active":
+                set_badge(window, "RIVAL'S TURN", COLOR["mocha"])
+                window["-STATE-"].update("Game status: active | Opponent's turn")
+            else:
+                window["-STATE-"].update(f"Game status: {state}")
 
-# --- Coffee House dashboard updates ---
+            refresh_dashboard(window, status, assets, opponent_attacks, my_hacks)
 
-if state == "waiting":
-
-    set_badge(window, "WAITING FOR RIVAL", COLOR["dim"])
-
-    window["-STATE-"].update("Waiting for opponent to join...")
-
-elif on_autoplay:
-
-    set_badge(window, "AUTOPLAY", COLOR["breach"])
-
-    window["-STATE-"].update("AUTOPLAY: server is playing for us")
-
-elif state == "active" and my_turn:
-
-    set_badge(window, "NOW BREWING: YOUR TURN", COLOR["good"])
-
-    window["-STATE-"].update("Game status: active | Your turn")
-
-elif state == "active":
-
-    set_badge(window, "RIVAL'S TURN", COLOR["mocha"])
-
-    window["-STATE-"].update("Game status: active | Opponent's turn")
-
-else:
-
-    window["-STATE-"].update(f"Game status: {state}")
-
-refresh_dashboard(
-
-    window,
-
-    status,
-
-    assets,
-
-    opponent_attacks,
-
-    my_hacks
-
-)
-
-            # --- Autoplay ---
             if on_autoplay and not autoplay_announced:
                 print(f"Autoplay triggered (goofs: {goofs}). Our requests are now ignored.")
                 autoplay_announced = True
 
-            # --- Game over ---
-            # --- Game over ---
+            if state == "finished":
+                winner = status.get("winner")
+                if winner == "DRAW":
+                    result_text = "GAME OVER: DRAW"
+                    set_badge(window, "LAST CALL: DRAW", COLOR["mocha"])
+                elif winner == args.team_id:
+                    result_text = "GAME OVER: YOU WON!"
+                    set_badge(window, "WE WON!", COLOR["good"])
+                else:
+                    result_text = f"GAME OVER: {winner} won"
+                    set_badge(window, "CLOSED: WE LOST", COLOR["breach"])
+                window["-STATE-"].update(result_text)
+                print(result_text)
+                finished = True
+                continue
 
-if state == "finished":
-
-    winner = status.get("winner")
-
-    if winner == "DRAW":
-
-        result_text = "GAME OVER: DRAW"
-
-        set_badge(window, "LAST CALL: DRAW", COLOR["mocha"])
-
-    elif winner == args.team_id:
-
-        result_text = "GAME OVER: YOU WON!"
-
-        set_badge(window, "WE WON!", COLOR["good"])
-
-    else:
-
-        result_text = f"GAME OVER: {winner} won"
-
-        set_badge(window, "CLOSED: WE LOST", COLOR["breach"])
-
-    window["-STATE-"].update(result_text)
-
-    print(result_text)
-
-    finished = True
-
-    continue
-
-            # --- Waiting for opponent: do nothing but keep polling ---
             if state != 'active':
                 continue
 
-            # --- Our turn: pick a cell and hack ---
             if my_turn and not on_autoplay and turn != last_hacked_turn:
-                coord = decide_hack_coordinates(opponent_grid, locally_hacked,known_breaches)
+                coord = decide_hack_coordinates(opponent_grid, locally_hacked, known_breaches)
                 if coord is None:
                     print("No unhacked cells left.")
                     continue
                 result = do_hack(server_url, game_id, args.team_id, coord)
                 if result is not None:
                     locally_hacked.add(coord)
-                    last_hacked_turn = turn      # don't hack again this turn
+                    last_hacked_turn = turn
                     hack_failures = 0
-                    # Record which building type we breached
-                    # Add this attack to our dashboard history
-
-my_hacks.append({
-
-    "turn": turn,
-
-    "coords": coord,
-
-    "result": result.get("result", "?"),
-
-    "asset_type": result.get("asset_type")
-
-})
-
-# Update the order tickets immediately
-
-window["-TICKETS-"].update(order_ticket_lines(my_hacks))
-
-# Show the latest attack
-
-window["-STATE-"].update(
-
-    f"Last hack: {coord}: {result.get('result', '?')} "
-
-    f"(${result.get('damage_inflicted', 0):,})"
-
-)
                     if result.get("result") == "breach":
                         asset_type = result.get("asset_type")
                         if asset_type in ("hq", "warehouse", "store"):
                             known_breaches[coord] = asset_type
+                    my_hacks.append({
+                        "turn": turn,
+                        "coords": coord,
+                        "result": result.get("result", "?"),
+                        "asset_type": result.get("asset_type")
+                    })
+                    window["-TICKETS-"].update(order_ticket_lines(my_hacks))
                     last_hack_text = (f"{coord}: {result.get('result', '?')} "
                                       f"(${result.get('damage_inflicted', 0):,})")
-                    window['-LAST-HACK-'].update(f"Last hack: {last_hack_text}")
+                    window["-STATE-"].update(f"Last hack: {last_hack_text}")
                 else:
                     hack_failures += 1
-                    locally_hacked.add(coord)    # never retry a cell that errored
+                    locally_hacked.add(coord)  # Retains your existing failed-hack behavior.
                     if hack_failures >= MAX_HACK_FAILURES:
                         print("Hack failed repeatedly; letting the server move for us this turn.")
                         last_hacked_turn = turn
                         hack_failures = 0
 
         window.close()
+
 
 if __name__ == "__main__":
     main()
