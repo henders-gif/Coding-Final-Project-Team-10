@@ -5,6 +5,21 @@ import time
 import random
 import re
 import FreeSimpleGUI as sg
+from dashboard import (
+
+    COLOR,
+
+    make_dashboard,
+
+    paint_my_grid,
+
+    refresh_dashboard,
+
+    set_badge,
+
+    order_ticket_lines
+
+)
 
 
 # --- Constants  ---
