@@ -92,48 +92,33 @@ def handle_command_line():
 
         # Check right and down to find adjacent matching hits
         for dr, dc in [(0, 1), (1, 0)]:
-
             neighbor_row = row + dr
             neighbor_col = col + dc
-
             if not (0 <= neighbor_row < 10 and 0 <= neighbor_col < 10):
                 continue
-
             neighbor = f"{chr(65 + neighbor_row)}{neighbor_col + 1}"
-
             if known_breaches.get(neighbor) != asset_type:
                 continue
-
             # Two adjacent hits found! Try extending the line.
             candidates = [
                 (row - dr, col - dc),
                 (neighbor_row + dr, neighbor_col + dc)
             ]
-
             for r, c in candidates:
-
                 if not (0 <= r < 10 and 0 <= c < 10):
                     continue
-
                 target = f"{chr(65 + r)}{c + 1}"
-
                 if target in locally_hacked:
                     continue
-
                 if opponent_grid_view[r][c] != '.':
                     continue
-
                 return target
-
     return None
 
 def decide_hack_coordinates(opponent_grid_view=None,
-
                             locally_hacked=None,
-
                             known_breaches=None):
-                                     
-
+                                    
     """
 
     Weighted Hunt-and-Target Strategy.
@@ -149,13 +134,9 @@ def decide_hack_coordinates(opponent_grid_view=None,
     5. Reevaluate after every turn.
 
     """
-
     if locally_hacked is None:
-
         locally_hacked = set()
-
     if known_breaches is None:
-
         known_breaches = {}
         # First priority: extend any two adjacent matching Breaches
         line_target = find_line_target(
@@ -163,144 +144,78 @@ def decide_hack_coordinates(opponent_grid_view=None,
         known_breaches,
         locally_hacked
             )
-
 if line_target is not None:
     return line_target
-
     if opponent_grid_view is None:
-
         opponent_grid_view = [
-
             ['.' for _ in range(GRID_SIZE)]
-
             for _ in range(GRID_SIZE)
-
         ]
-
     # Monetary value of each building cell
-
     VALUES = {
-
         "hq": 100000,
-
         "warehouse": 80000,
-
         "store": 25000
-
     }
-
     # Building sizes and counts
-
     BUILDINGS = {
-
         "hq": (5, 1),
-
         "warehouse": (3, 2),
-
         "store": (2, 3)
-
     }
 
     # Store scores for possible next attacks
-
     scores = {}
-
     # Identify every cell we have not attacked
-
     available = []
-
     for row in range(GRID_SIZE):
-
         for col in range(GRID_SIZE):
-
             coord = f"{chr(65 + row)}{col + 1}"
-
             if coord in locally_hacked:
-
                 continue
-
             if opponent_grid_view[row][col] != '.':
-
                 continue
-
             available.append(coord)
-
             scores[coord] = 0
-
     if not available:
-
         return None
-
     # Evaluate possible placements for each building type
-
     for asset_type, (size, count) in BUILDINGS.items():
-
         value = VALUES[asset_type]
-
         # If all cells of this building type have been found,
-
         # we do not need to search for more.
-
         discovered = sum(
-
             1 for t in known_breaches.values()
-
             if t == asset_type
-
         )
-
         if discovered >= size * count:
-
             continue
-
         # Examine every possible starting location
-
         for row in range(GRID_SIZE):
-
             for col in range(GRID_SIZE):
-
                 # Try horizontal and vertical placements
-
                 for horizontal in [True, False]:
-
                     cells = []
-
                     for i in range(size):
-
                         r = row
-
                         c = col
-
                         if horizontal:
-
                             c += i
-
                         else:
-
                             r += i
-
                         if r >= GRID_SIZE or c >= GRID_SIZE:
-
                             cells = []
-
                             break
-
                         cells.append((r, c))
-
                     if not cells:
-
                         continue
-
                     # Check whether this placement is possible
-
                     possible = True
-
                     matching_hits = 0
                     # For HQ, all discovered HQ cells must belong
                     # to the same 5-cell building.
                     if asset_type == "hq":
-
-                    known_hq_cells = {
+                        known_hq_cells = {
                     (
                         ord(coord[0]) - 65,
                         int(coord[1:]) - 1
@@ -308,146 +223,81 @@ if line_target is not None:
                     for coord, building_type in known_breaches.items()
                     if building_type == "hq"
     }
-
                     if known_hq_cells and not known_hq_cells.issubset(set(cells)):
                     continue
-
                     for r, c in cells:
-
                         coord = f"{chr(65 + r)}{c + 1}"
-
                         cell = opponent_grid_view[r][c]
-
                         # A previous Block rules out this placement
-
                         if cell == '~':
-
                             possible = False
-
                             break
-
                         # A known hit on a DIFFERENT building
-
                         # type also rules out this placement
-
                         if coord in known_breaches:
-
                             if known_breaches[coord] != asset_type:
-
                                 possible = False
-
                                 break
-
                             matching_hits += 1
-
                     if not possible:
-
                         continue
-
                     # Give extra weight to possible placements
-
                     # connected to buildings we already found.
-
                    if matching_hits == 0:
-
                     multiplier = 1
-
                     elif matching_hits == 1:
-
                     multiplier = 25
-
                     elif matching_hits == 2:
-
                     multiplier = 75
-
                     elif matching_hits == 3:
-
                     multiplier = 150
-
                     else:
-
                     multiplier = 250
-
                     # Add points to unexplored cells
-
                     for r, c in cells:
-
                        coord = f"{chr(65 + r)}{c + 1}"
-
                         if coord not in scores:
-
                         continue
-
                         bonus = 1
-
             # If we already have 2+ hits in a possible placement,
-
             # strongly prioritize completing that line.
-    
                         if matching_hits >= 2:
-
                         bonus = 3
-
                         scores[coord] += (
-
                         value * count * multiplier * bonus  )
-
     # Slight preference for checkerboard cells.
-
     # Every building is at least two cells long.
-
     for coord in available:
-
         row = ord(coord[0]) - 65
-
         col = int(coord[1:]) - 1
-
         # Checkerboard preference is useful when searching,
 # but less important after finding valuable buildings.
-
     if not known_breaches:
-
         for coord in available:
-
         row = ord(coord[0]) - 65
         col = int(coord[1:]) - 1
-
             if (row + col) % 2 == 0:
                 scores[coord] *= 1.3
-
     # Find the highest score
-
     best_score = max(scores.values())
-
     # Randomize ties so games are less predictable
-
     best_cells = [
-
         coord for coord, score in scores.items()
-
         if score == best_score
-
     ]
-
     return random.choice(best_cells)
-
-
 def _cells_for(row, col, length, horizontal):
     if horizontal:
         return [(row, col + i) for i in range(length)]
     return [(row + i, col) for i in range(length)]
 
-
 def _to_coord(row, col):
     return f"{chr(ord('A') + row)}{col + 1}"
-
 CORNER_CELLS = {(0, 0), (0, GRID_SIZE - 1), (GRID_SIZE - 1, 0), (GRID_SIZE - 1, GRID_SIZE - 1)}
-
 
 def _chebyshev(a, b):
     """Distance between two (row, col) cells, counting diagonals as 1 step."""
     return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
-
 
 def _random_layout(min_dist):
     """Randomly place all buildings so every cell of one building is at least
