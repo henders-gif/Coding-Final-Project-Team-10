@@ -75,7 +75,7 @@ def handle_command_line():
     if args.action and not args.team_id:
         parser.error(f"--team-id is required for the '{args.action}' action.")
 
-return args
+    return args
 def find_line_target(opponent_grid_view, known_breaches, locally_hacked):
     """
     If two adjacent cells have been breached and belong
