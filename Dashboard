@@ -1,0 +1,294 @@
+"""Coffee House dashboard for Supply Chain Showdown.
+
+This module contains only FreeSimpleGUI presentation code. It does not
+connect to the server, choose attacks, or place assets.
+"""
+
+import FreeSimpleGUI as sg
+
+GRID_SIZE = 10
+TEAM_NAME = "The Bean Counterattack"
+WIN_TARGET = 750000
+ROWS = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]
+COLS = list(range(1, 11))
+ALL_CELLS = {f"{row}{col}" for row in ROWS for col in COLS}
+ASSET_VALUES = {"hq": 100000, "warehouse": 80000, "store": 25000}
+
+COLOR = {
+    "bg": "#F6EEE3", "card": "#FFF9F1", "espresso": "#3B2418",
+    "mocha": "#6F4E37", "latte": "#C8A27C", "empty": "#EADBC8",
+    "dim": "#9C7B62", "hq": "#3B2418", "warehouse": "#8B5A2B",
+    "store": "#C8A27C", "breach": "#C0392B", "block": "#D9C7B3",
+    "good": "#5B8C3A",
+}
+LETTER = {"hq": "R", "warehouse": "W", "store": "C"}
+NAMES = {"hq": "Roastery", "warehouse": "Bean Warehouse", "store": "Cafe"}
+CELL_FONT = ("Georgia", 12, "bold")
+TITLE_FONT = ("Georgia", 20, "bold italic")
+
+
+def setup_theme():
+    """Register and switch to the cream/espresso Coffee House theme."""
+    sg.theme_add_new("CoffeeHouse", {
+        "BACKGROUND": COLOR["bg"], "TEXT": COLOR["espresso"], "INPUT": COLOR["card"],
+        "TEXT_INPUT": COLOR["espresso"], "SCROLL": COLOR["latte"],
+        "BUTTON": (COLOR["card"], COLOR["mocha"]),
+        "PROGRESS": (COLOR["mocha"], COLOR["empty"]),
+        "BORDER": 0, "SLIDER_DEPTH": 0, "PROGRESS_DEPTH": 0,
+    })
+    sg.theme("CoffeeHouse")
+
+
+def asset_at(assets, cell):
+    """Return the type of one of our assets at cell, or None."""
+    for asset_type in assets:
+        for building in assets[asset_type]:
+            if cell in building:
+                return asset_type
+    return None
+
+
+def damage_taken(assets, opponent_attacks):
+    """Calculate damage from opponent attacks we have observed."""
+    total = 0
+    for cell in opponent_attacks:
+        asset_type = asset_at(assets, cell)
+        if asset_type is not None:
+            total += ASSET_VALUES[asset_type]
+    return total
+
+
+def build_grid(prefix):
+    """Create one 10-by-10 display board with stable element keys."""
+    def label(text):
+        return sg.Text(text, size=(2, 1), pad=(1, 1), justification="center",
+                       font=CELL_FONT, text_color=COLOR["dim"],
+                       background_color=COLOR["card"])
+
+    grid = [[label("")]]
+    for col in COLS:
+        grid[0].append(label(str(col)))
+    for row in ROWS:
+        line = [label(row)]
+        for col in COLS:
+            line.append(sg.Text("", size=(2, 1), pad=(1, 1),
+                                key=f"-{prefix}-{row}{col}-", justification="center",
+                                font=CELL_FONT, background_color=COLOR["empty"]))
+        grid.append(line)
+    return grid
+
+
+def menu_board_line(label, key, color):
+    return [
+        sg.Text(label, font=("Georgia", 11), background_color=COLOR["espresso"],
+                text_color=COLOR["empty"], size=(16, 1)),
+        sg.Text("", key=key, font=("Georgia", 13, "bold"), size=(10, 1),
+                justification="right", background_color=COLOR["espresso"],
+                text_color=color),
+    ]
+
+
+def legend_swatch(symbol, fill, text_color, meaning):
+    return [
+        sg.Text(symbol, size=(2, 1), pad=((8, 6), 2), justification="center",
+                font=CELL_FONT, background_color=fill, text_color=text_color),
+        sg.Text(meaning, font=("Georgia", 9), background_color=COLOR["card"]),
+    ]
+
+
+def build_legend():
+    rows = [
+        [sg.Text("KEY", font=("Georgia", 12, "bold"), background_color=COLOR["card"])],
+        [sg.Text("Our Shops (left grid)", font=("Georgia", 9, "bold italic"),
+                 background_color=COLOR["card"], text_color=COLOR["dim"])],
+    ]
+    rows.append(legend_swatch("R", COLOR["hq"], COLOR["card"],
+                              f"Roastery = our HQ ({ASSET_VALUES['hq']:,} / cell)"))
+    rows.append(legend_swatch("W", COLOR["warehouse"], COLOR["card"],
+                              f"Bean Warehouse ({ASSET_VALUES['warehouse']:,} / cell)"))
+    rows.append(legend_swatch("C", COLOR["store"], COLOR["card"],
+                              f"Cafe = store ({ASSET_VALUES['store']:,} / cell)"))
+    rows.append(legend_swatch("X", COLOR["breach"], "white", "They hacked one of our shops"))
+    rows.append(legend_swatch("•", COLOR["empty"], COLOR["dim"], "They hacked an empty cell"))
+    rows.append([sg.Text("Rival Cafe (right grid)", font=("Georgia", 9, "bold italic"),
+                         background_color=COLOR["card"], text_color=COLOR["dim"])])
+    rows.append(legend_swatch("$", COLOR["breach"], "white", "Breach: we hit a building"))
+    rows.append(legend_swatch("•", COLOR["block"], COLOR["dim"], "Block: nothing there"))
+    rows.append(legend_swatch("", COLOR["empty"], COLOR["dim"], "Not tried yet"))
+    return sg.Column(rows, background_color=COLOR["card"], pad=(6, 6),
+                     vertical_alignment="top")
+
+
+def paint_my_grid(window, assets, opponent_attacks):
+    """Draw our building locations and observed enemy attacks."""
+    for asset_type in assets:
+        for building in assets[asset_type]:
+            for cell in building:
+                window[f"-MY-{cell}-"].update(
+                    LETTER[asset_type], text_color=COLOR["card"],
+                    background_color=COLOR[asset_type])
+    for cell in opponent_attacks:
+        if cell not in ALL_CELLS:
+            continue
+        key = f"-MY-{cell}-"
+        if asset_at(assets, cell) is not None:
+            window[key].update("X", text_color="white", background_color=COLOR["breach"])
+        else:
+            window[key].update("•", text_color=COLOR["dim"],
+                               background_color=COLOR["empty"])
+
+
+def paint_hack_grid(window, grid_view):
+    """Display the opponent's hit/block/unknown grid."""
+    if not grid_view or len(grid_view) != GRID_SIZE:
+        return
+    for r in range(GRID_SIZE):
+        for c in range(GRID_SIZE):
+            key = f"-OPP-{ROWS[r]}{COLS[c]}-"
+            if grid_view[r][c] == "*":
+                window[key].update("$", text_color="white", background_color=COLOR["breach"])
+            elif grid_view[r][c] == "~":
+                window[key].update("•", text_color=COLOR["dim"], background_color=COLOR["block"])
+            else:
+                window[key].update("", background_color=COLOR["empty"])
+
+
+def draw_mug(graph, net):
+    """Fill a drawn coffee mug according to progress toward the win target."""
+    graph.erase()
+    left, right, bottom, top = 30, 150, 20, 190
+    fill_share = max(0, min(net / WIN_TARGET, 1))
+    coffee_top = bottom + (top - bottom - 10) * fill_share
+    if fill_share > 0:
+        graph.draw_rectangle((left, bottom), (right, coffee_top),
+                             fill_color=COLOR["mocha"], line_color=COLOR["mocha"])
+        graph.draw_rectangle((left, max(bottom, coffee_top - 6)), (right, coffee_top),
+                             fill_color=COLOR["latte"], line_color=COLOR["latte"])
+    graph.draw_rectangle((left, bottom), (right, top),
+                         line_color=COLOR["espresso"], line_width=4)
+    graph.draw_arc((right - 25, 70), (right + 45, 150), 180, -90,
+                   style="arc", arc_color=COLOR["espresso"], line_width=4)
+    for x in (60, 90, 120):
+        graph.draw_line((x, top + 8), (x - 6, top + 20), color=COLOR["latte"], width=2)
+        graph.draw_line((x - 6, top + 20), (x, top + 32), color=COLOR["latte"], width=2)
+    graph.draw_text(f"{fill_share:.0%}", ((left + right) // 2, (bottom + top) // 2),
+                    font=("Georgia", 22, "bold"),
+                    color=COLOR["card"] if fill_share > 0.5 else COLOR["espresso"])
+    graph.draw_text("full = we win", ((left + right) // 2, 6),
+                    font=("Georgia", 9, "italic"), color=COLOR["dim"])
+
+
+def order_ticket_lines(my_hacks):
+    """Format our attacks as recent cafe order tickets, newest first."""
+    lines = []
+    for hack in reversed(my_hacks):
+        result = str(hack.get("result", "?")).lower()
+        asset_type = hack.get("asset_type")
+        turn = hack.get("turn")
+        turn_text = f"#{turn:>2}" if isinstance(turn, int) else " # ?"
+        if result == "breach" and asset_type in NAMES:
+            lines.append(f"{turn_text} {hack['coords']:<4} served! "
+                         f"{NAMES[asset_type]} +${ASSET_VALUES[asset_type]:,}")
+        elif result == "breach":
+            lines.append(f"{turn_text} {hack['coords']:<4} served!")
+        elif result == "rehack":
+            lines.append(f"{turn_text} {hack['coords']:<4} re-order  -$5,000")
+        elif result == "block":
+            lines.append(f"{turn_text} {hack['coords']:<4} sold out")
+        else:
+            lines.append(f"{turn_text} {hack['coords']:<4} {result}")
+    return lines
+
+
+def make_dashboard(team_id, opponent_id, game_id):
+    """Build and return the finalized Coffee House dashboard window."""
+    setup_theme()
+    rival = opponent_id or "Rival"
+    header = [
+        sg.Text(TEAM_NAME, font=TITLE_FONT, text_color=COLOR["espresso"]),
+        sg.Text(f"  {team_id} vs {rival}   |   Game {game_id}",
+                font=("Georgia", 11), text_color=COLOR["dim"]),
+        sg.Push(),
+        sg.Text("  WAITING FOR RIVAL  ", key="-BADGE-", font=("Georgia", 11, "bold"),
+                text_color=COLOR["card"], background_color=COLOR["dim"]),
+    ]
+    status_line = [sg.Text("Opening the cafe...", key="-STATE-",
+                           font=("Georgia", 10, "italic"),
+                           text_color=COLOR["mocha"], size=(90, 1))]
+    menu_board = sg.Column([
+        [sg.Text("TODAY'S MENU", font=("Georgia", 12, "bold"),
+                 text_color=COLOR["latte"], background_color=COLOR["espresso"])],
+        menu_board_line("Damage dealt", "-SALES-", COLOR["empty"]),
+        menu_board_line("Penalties", "-PEN-", "#F5A08C"),
+        menu_board_line("Net damage", "-NET-", "#B9E08F"),
+        menu_board_line("Damage taken", "-TAKEN-", "#F5A08C"),
+        menu_board_line("Goofs", "-GOOFS-", COLOR["empty"]),
+        menu_board_line("Turn", "-TURN-", COLOR["empty"]),
+    ], background_color=COLOR["espresso"], pad=(6, 6), vertical_alignment="top")
+    mug = sg.Column([
+        [sg.Text("RACE TO $750K", font=("Georgia", 10, "bold"),
+                 background_color=COLOR["card"])],
+        [sg.Graph(canvas_size=(200, 230), graph_bottom_left=(0, 0),
+                  graph_top_right=(200, 230), key="-MUG-",
+                  background_color=COLOR["card"])],
+    ], background_color=COLOR["card"], pad=(6, 6), vertical_alignment="top")
+    tickets = sg.Column([
+        [sg.Text("ORDER TICKETS (our hacks)", font=("Georgia", 10, "bold"),
+                 background_color=COLOR["card"])],
+        [sg.Listbox([], key="-TICKETS-", size=(40, 10), font=("Courier", 10),
+                    no_scrollbar=True, background_color=COLOR["card"],
+                    text_color=COLOR["espresso"])],
+        [sg.Text("Their last order:", font=("Georgia", 9, "italic"),
+                 background_color=COLOR["card"]),
+         sg.Text("none yet", key="-LAST-", font=("Georgia", 10, "bold"),
+                 text_color=COLOR["breach"], background_color=COLOR["card"],
+                 size=(24, 1))],
+    ], background_color=COLOR["card"], pad=(6, 6), vertical_alignment="top")
+    my_side = sg.Column(
+        [[sg.Text("OUR SHOPS", font=("Georgia", 12, "bold"),
+                  background_color=COLOR["card"])]] + build_grid("MY"),
+        background_color=COLOR["card"], pad=(6, 6), vertical_alignment="top")
+    opp_side = sg.Column(
+        [[sg.Text(f"RIVAL CAFE: {rival}", font=("Georgia", 12, "bold"),
+                  background_color=COLOR["card"])]] + build_grid("OPP"),
+        background_color=COLOR["card"], pad=(6, 6), vertical_alignment="top")
+    layout = [
+        header,
+        status_line,
+        [menu_board, mug, tickets],
+        [my_side, opp_side, build_legend()],
+        [sg.Push(), sg.Button("Close Shop", key="-EXIT-", font=("Georgia", 11, "bold"))],
+    ]
+    window = sg.Window(f"{TEAM_NAME} | Supply Chain Showdown", layout,
+                       finalize=True, margins=(12, 10))
+    draw_mug(window["-MUG-"], 0)
+    return window
+
+
+def set_badge(window, text, color):
+    window["-BADGE-"].update(f"  {text}  ", background_color=color)
+
+
+def refresh_dashboard(window, status, assets, opponent_attacks, my_hacks):
+    """Update every dashboard section from server status and local history."""
+    stats = status.get("your_stats") or {}
+    damage = float(stats.get("total_damage_inflicted", 0))
+    penalties = float(stats.get("penalties", 0))
+    goofs = int(stats.get("goof_count", 0))
+    net = max(0, damage - penalties)
+    turn = status.get("turn_count")
+    window["-SALES-"].update(f"${damage:,.0f}")
+    window["-PEN-"].update(f"-${penalties:,.0f}")
+    window["-NET-"].update(f"${net:,.0f}")
+    window["-TAKEN-"].update(f"${damage_taken(assets, opponent_attacks):,}")
+    window["-GOOFS-"].update(f"{goofs} of 5")
+    window["-TURN-"].update(str(turn if turn is not None else "-"))
+    window["-TICKETS-"].update(order_ticket_lines(my_hacks))
+    draw_mug(window["-MUG-"], net)
+    last = status.get("last_opponent_move")
+    if last and last.get("coords"):
+        who = last.get("player") or "Rival"
+        window["-LAST-"].update(
+            f"{who} hit {last['coords']}: {str(last.get('result', '?')).upper()}")
+    paint_my_grid(window, assets, opponent_attacks)
+    paint_hack_grid(window, status.get("opponent_grid_view"))
